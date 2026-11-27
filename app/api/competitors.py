@@ -4,11 +4,14 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import require_api_key
 from app.database import get_db
 from app.models.competitor import Competitor
 from app.schemas.competitor import CompetitorCreate, CompetitorOut, CompetitorUpdate
 
-router = APIRouter(prefix="/api/v1/competitors", tags=["competitors"])
+router = APIRouter(
+    prefix="/api/v1/competitors", tags=["competitors"], dependencies=[Depends(require_api_key)]
+)
 
 
 @router.get("/", response_model=list[CompetitorOut])

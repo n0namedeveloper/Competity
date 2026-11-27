@@ -3,6 +3,7 @@ import { DashboardIcon, PersonIcon, FileTextIcon, GearIcon, TargetIcon } from '@
 import Dashboard from './pages/Dashboard';
 import Competitors from './pages/Competitors';
 import Reports from './pages/Reports';
+import Settings from './pages/Settings';
 
 function Sidebar() {
   return (
@@ -47,12 +48,7 @@ function App() {
             <Route path="/" element={<Dashboard />} />
             <Route path="/competitors" element={<Competitors />} />
             <Route path="/reports" element={<Reports />} />
-            <Route path="/settings" element={
-              <div className="flat-panel">
-                <h2>Settings</h2>
-                <p>System configuration panel coming soon.</p>
-              </div>
-            } />
+            <Route path="/settings" element={<Settings />} />
           </Routes>
         </main>
       </div>

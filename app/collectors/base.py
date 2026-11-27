@@ -77,10 +77,12 @@ class BaseCollector(ABC):
         """Structured error logging helper."""
         logger.error(msg, collector=self.source_name, **kwargs)
 
-    async def robust_collect(self, competitor, max_retries: int = 2, base_delay: float = 2.0) -> CollectorResult:
+    async def robust_collect(
+        self, competitor, max_retries: int = 2, base_delay: float = 2.0
+    ) -> CollectorResult:
         """Execute collect() with exponential backoff retries on failure."""
         import asyncio
-        
+
         attempts = 0
         while attempts <= max_retries:
             attempts += 1
@@ -88,11 +90,18 @@ class BaseCollector(ABC):
                 return await self.collect(competitor)
             except Exception as e:
                 if attempts > max_retries:
-                    self._log_error(f"Collection completely failed after {attempts} attempts: {e}", competitor=competitor.name)
+                    self._log_error(
+                        f"Collection completely failed after {attempts} attempts: {e}",
+                        competitor=competitor.name,
+                    )
                     result = CollectorResult()
                     result.errors.append(f"Failed after {attempts} attempts: {str(e)}")
                     return result
-                
+
                 delay = base_delay * (2 ** (attempts - 1))
-                self._log_error(f"Collection failed (attempt {attempts}/{max_retries + 1}), retrying in {delay}s: {e}", competitor=competitor.name)
+                self._log_error(
+                    f"Collection failed (attempt {attempts}/{max_retries + 1}), "
+                    f"retrying in {delay}s: {e}",
+                    competitor=competitor.name,
+                )
                 await asyncio.sleep(delay)

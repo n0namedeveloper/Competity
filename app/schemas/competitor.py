@@ -1,8 +1,20 @@
 """Pydantic schemas for Competitor."""
 
+import re
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
+
+
+def normalize_domain(domain: str | None) -> str | None:
+    """Normalize a user-supplied domain: strip scheme and trailing slashes.
+
+    "https://Acme.com/" -> "Acme.com"; empty values -> None.
+    """
+    if not domain:
+        return None
+    value = re.sub(r"^https?://", "", domain.strip(), flags=re.IGNORECASE).rstrip("/")
+    return value or None
 
 
 class CompetitorCreate(BaseModel):
@@ -14,6 +26,11 @@ class CompetitorCreate(BaseModel):
     producthunt_slug: str | None = None
     keywords: list[str] | None = None
 
+    @field_validator("domain")
+    @classmethod
+    def clean_domain(cls, value: str | None) -> str | None:
+        return normalize_domain(value)
+
 
 class CompetitorUpdate(BaseModel):
     """Schema for updating an existing competitor."""
@@ -24,6 +41,11 @@ class CompetitorUpdate(BaseModel):
     producthunt_slug: str | None = None
     keywords: list[str] | None = None
     is_active: bool | None = None
+
+    @field_validator("domain")
+    @classmethod
+    def clean_domain(cls, value: str | None) -> str | None:
+        return normalize_domain(value)
 
 
 class CompetitorOut(BaseModel):

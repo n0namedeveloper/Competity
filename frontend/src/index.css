@@ -295,6 +295,121 @@ p {
   background: rgba(0, 0, 0, 0.05);
 }
 
+.badge-success {
+  color: #1B7A34;
+  background: rgba(52, 199, 89, 0.14);
+}
+
+/* 🔔 Alerts */
+.alert-banner {
+  padding: 12px 16px;
+  border-radius: var(--radius-md);
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.alert-error {
+  background: rgba(255, 59, 48, 0.1);
+  color: #C42B22;
+  border: 1px solid rgba(255, 59, 48, 0.2);
+}
+
+.alert-info {
+  background: rgba(0, 113, 227, 0.08);
+  color: var(--accent-primary);
+  border: 1px solid rgba(0, 113, 227, 0.18);
+}
+
+/* 📄 Structured Report Cards */
+.report-cards {
+  display: grid;
+  gap: 16px;
+}
+
+.report-card {
+  background: var(--bg-dark);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 16px 20px;
+}
+
+.report-section {
+  margin-bottom: 12px;
+}
+
+.report-section:last-child {
+  margin-bottom: 0;
+}
+
+.report-section strong {
+  display: block;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.report-section ul {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+
+.report-section p {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+/* ⚙️ Settings Status Grid */
+.status-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  gap: 16px;
+}
+
+.status-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.status-note {
+  margin: 2px 0 0 0;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+/* 🖨️ Print to PDF */
+@media print {
+  body {
+    background: #fff;
+  }
+  .sidebar,
+  .no-print {
+    display: none !important;
+  }
+  .layout {
+    max-width: none;
+  }
+  .main-content {
+    padding: 0;
+  }
+  .list-container,
+  .report-card {
+    box-shadow: none;
+    border: 1px solid #ddd;
+  }
+}
+
 /* 🌀 Utilities */
 @keyframes spin {
   to { transform: rotate(360deg); }

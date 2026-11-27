@@ -7,11 +7,16 @@ from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+from app.config import settings
 from app.database import Base
-from app.models import Competitor, CollectedData, Report  # noqa: F401 — ensure models registered
+from app.models import CollectedData, Competitor, Report  # noqa: F401 — ensure models registered
 
 # Alembic Config object
 config = context.config
+
+# Use the same DATABASE_URL as the app (.env / environment) instead of alembic.ini.
+# "%" must be escaped because the value goes through configparser interpolation.
+config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
 
 # Logging
 if config.config_file_name is not None:

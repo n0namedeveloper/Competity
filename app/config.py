@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     # ── Telegram ──
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    # Optional: verified against the X-Telegram-Bot-Api-Secret-Token header on webhook calls
+    telegram_webhook_secret: str = ""
 
     # ── GitHub ──
     github_token: str = ""
@@ -38,6 +40,12 @@ class Settings(BaseSettings):
     # ── App ──
     app_env: str = "development"
     log_level: str = "INFO"
+
+    # ── Security ──
+    # Optional: when set, all /api/v1 endpoints (except the Telegram webhook) require X-API-Key
+    api_key: str = ""
+    # JSON list in env, e.g. CORS_ORIGINS='["http://localhost:5173"]'
+    cors_origins: list[str] = ["http://localhost:5173"]
 
     # ── Scheduler ──
     collect_cron_hour: int = 3

@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.competitors import router as competitors_router
+from app.api.dashboard import router as dashboard_router
 from app.api.reports import router as reports_router
 from app.api.webhooks import router as webhooks_router
 from app.bot.telegram import telegram_bot
@@ -54,7 +55,9 @@ def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
     app = FastAPI(
         title="Competity",
-        description="Competitive Intelligence Bot — monitor competitors and generate weekly reports",
+        description=(
+            "Competitive Intelligence Bot — monitor competitors and generate weekly reports"
+        ),
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -62,7 +65,7 @@ def create_app() -> FastAPI:
     # CORS
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=settings.cors_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -71,6 +74,7 @@ def create_app() -> FastAPI:
     # Register routers
     app.include_router(competitors_router)
     app.include_router(reports_router)
+    app.include_router(dashboard_router)
     app.include_router(webhooks_router)
 
     # Health check

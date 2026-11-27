@@ -1,5 +1,6 @@
 """Report generator — creates weekly structured reports from AI analysis."""
 
+import difflib
 from datetime import date, datetime, timedelta, timezone
 
 import structlog
@@ -15,15 +16,24 @@ from app.services.analyzer import Analyzer
 logger = structlog.get_logger()
 
 
+def compute_text_diff(old: str, new: str, context: int = 1) -> str:
+    """Return a compact unified diff (without file headers), or "" if identical."""
+    diff = list(
+        difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=context)
+    )
+    # The first two lines are the "---" / "+++" file headers
+    return "\n".join(diff[2:])
+
+
 class ReportGenerator:
     """Generates weekly intelligence reports by analyzing collected data with DeepSeek V4.
 
     Flow:
     1. Fetches all collected data for the reporting period
-    2. Groups by competitor
+    2. Groups by competitor; website snapshots are turned into diffs vs. the previous one
     3. Sends each competitor's data to DeepSeek for analysis
-    4. Combines analyses into a unified report
-    5. Generates Markdown for Telegram delivery
+    4. Combines analyses into a unified report with an AI executive summary
+    5. Renders CommonMark Markdown (Telegram HTML is rendered by the bot)
     6. Saves report to PostgreSQL
     """
 
@@ -44,8 +54,9 @@ class ReportGenerator:
             Saved Report model instance.
         """
         if period_end is None:
-            period_end = date.today()
+            period_end = datetime.now(timezone.utc).date()
         period_start = period_end - timedelta(days=7)
+        next_day = period_end + timedelta(days=1)
 
         logger.info(f"Generating report for {period_start} — {period_end}")
 
@@ -62,21 +73,23 @@ class ReportGenerator:
         analyses: list[CompetitorAnalysis] = []
 
         for competitor in competitors:
-            # Fetch collected data for this competitor in the period
+            # Fetch collected data for this competitor in the period, newest first
             data_result = await self.session.execute(
-                select(CollectedData).where(
+                select(CollectedData)
+                .where(
                     and_(
                         CollectedData.competitor_id == competitor.id,
                         CollectedData.collected_at >= datetime(
                             period_start.year, period_start.month, period_start.day,
                             tzinfo=timezone.utc,
                         ),
-                        CollectedData.collected_at <= datetime(
-                            period_end.year, period_end.month, period_end.day,
-                            23, 59, 59, tzinfo=timezone.utc,
+                        CollectedData.collected_at < datetime(
+                            next_day.year, next_day.month, next_day.day,
+                            tzinfo=timezone.utc,
                         ),
                     )
                 )
+                .order_by(CollectedData.collected_at.desc(), CollectedData.id.desc())
             )
             collected_items = data_result.scalars().all()
 
@@ -88,25 +101,21 @@ class ReportGenerator:
                 ))
                 continue
 
-            # Format data for analyzer
-            raw_data = [
-                {
-                    "source": item.source,
-                    "title": item.title or "",
-                    "content": item.content,
-                }
-                for item in collected_items
-            ]
-
+            raw_data = await self._prepare_raw_data(collected_items)
             analysis = await self.analyzer.analyze_competitor(competitor.name, raw_data)
             analyses.append(analysis)
+
+        executive_summary = (
+            await self.analyzer.summarize(analyses)
+            or self._generate_executive_summary(analyses)
+        )
 
         # Build the full report
         weekly_report = WeeklyReport(
             period_start=period_start,
             period_end=period_end,
             competitors=analyses,
-            executive_summary=self._generate_executive_summary(analyses),
+            executive_summary=executive_summary,
         )
 
         # Generate markdown
@@ -127,13 +136,70 @@ class ReportGenerator:
         logger.info(f"Report #{report.id} generated successfully")
         return report
 
+    async def _prepare_raw_data(self, items: list[CollectedData]) -> list[dict]:
+        """Convert collected rows into analyzer input, most important first.
+
+        Website pages are replaced by a diff against the previous snapshot of the same
+        URL (unchanged pages are never stored twice thanks to content_hash dedup).
+        Website changes come first, then the other sources newest-first.
+        """
+        website_entries: list[dict] = []
+        other_entries: list[dict] = []
+
+        for item in items:
+            if item.source == "website":
+                entry = await self._website_entry(item)
+                if entry:
+                    website_entries.append(entry)
+            else:
+                other_entries.append({
+                    "source": item.source,
+                    "title": item.title or "",
+                    "content": item.content,
+                })
+
+        return website_entries + other_entries
+
+    async def _website_entry(self, item: CollectedData) -> dict | None:
+        """Build a diff-based entry for a website snapshot."""
+        previous = await self.session.scalar(
+            select(CollectedData.content)
+            .where(
+                CollectedData.competitor_id == item.competitor_id,
+                CollectedData.source == "website",
+                CollectedData.source_url == item.source_url,
+                CollectedData.id < item.id,
+            )
+            .order_by(CollectedData.id.desc())
+            .limit(1)
+        )
+        title = item.title or item.source_url
+
+        if previous is None:
+            return {
+                "source": "website",
+                "title": f"{title} (first snapshot)",
+                "content": item.content,
+            }
+
+        diff = compute_text_diff(previous, item.content)
+        if not diff:
+            return None
+        return {
+            "source": "website",
+            "title": f"{title} (CHANGES since previous snapshot)",
+            "content": diff,
+        }
+
     @staticmethod
     def _generate_executive_summary(analyses: list[CompetitorAnalysis]) -> str:
-        """Generate a brief executive summary from all analyses."""
+        """Fallback executive summary built from counts (used when the AI summary fails)."""
         total_launches = sum(len(a.new_launches) for a in analyses)
         total_features = sum(len(a.new_features) for a in analyses)
         total_pricing = sum(len(a.pricing_changes) for a in analyses)
-        active_competitors = [a.competitor_name for a in analyses if a.new_launches or a.new_features]
+        active_competitors = [
+            a.competitor_name for a in analyses if a.new_launches or a.new_features
+        ]
 
         parts = []
         if total_launches:
@@ -149,53 +215,52 @@ class ReportGenerator:
 
     @staticmethod
     def _render_markdown(report: WeeklyReport) -> str:
-        """Render the report as Markdown suitable for Telegram."""
+        """Render the report as standard CommonMark (for the web UI and exports)."""
         lines = [
-            f"📊 *Competitive Intelligence Report*",
-            f"📅 Period: {report.period_start} → {report.period_end}",
+            "# 📊 Competitive Intelligence Report",
             "",
-            f"*Executive Summary:* {report.executive_summary}",
+            f"**Period:** {report.period_start} → {report.period_end}",
+            "",
+            "## Executive Summary",
+            "",
+            report.executive_summary,
             "",
         ]
 
+        sections = [
+            ("🚀 New Launches", "new_launches"),
+            ("💰 Pricing Changes", "pricing_changes"),
+            ("✨ New Features", "new_features"),
+        ]
+
         for analysis in report.competitors:
-            lines.append(f"━━━━━━━━━━━━━━━━━━━━")
-            lines.append(f"🏢 *{analysis.competitor_name}*")
+            lines.append(f"## 🏢 {analysis.competitor_name}")
             lines.append("")
 
-            if analysis.new_launches:
-                lines.append("🚀 *New Launches:*")
-                for item in analysis.new_launches:
-                    lines.append(f"  • {item}")
-                lines.append("")
-
-            if analysis.pricing_changes:
-                lines.append("💰 *Pricing Changes:*")
-                for item in analysis.pricing_changes:
-                    lines.append(f"  • {item}")
-                lines.append("")
-
-            if analysis.new_features:
-                lines.append("✨ *New Features:*")
-                for item in analysis.new_features:
-                    lines.append(f"  • {item}")
-                lines.append("")
+            for heading, field in sections:
+                values = getattr(analysis, field)
+                if values:
+                    lines.append(f"### {heading}")
+                    lines.append("")
+                    lines.extend(f"- {value}" for value in values)
+                    lines.append("")
 
             if analysis.github_activity:
-                lines.append(f"🐙 *GitHub:* {analysis.github_activity}")
+                lines.append(f"**🐙 GitHub:** {analysis.github_activity}")
                 lines.append("")
 
             if analysis.community_sentiment:
-                lines.append(f"💬 *Community:* {analysis.community_sentiment}")
+                lines.append(f"**💬 Community:** {analysis.community_sentiment}")
                 lines.append("")
 
             if analysis.key_insights:
-                lines.append("🔑 *Key Insights:*")
-                for item in analysis.key_insights:
-                    lines.append(f"  • {item}")
+                lines.append("### 🔑 Key Insights")
+                lines.append("")
+                lines.extend(f"- {value}" for value in analysis.key_insights)
                 lines.append("")
 
-        lines.append("━━━━━━━━━━━━━━━━━━━━")
-        lines.append("_Generated by Competity Bot_")
+        lines.append("---")
+        lines.append("")
+        lines.append("_Generated by Competity_")
 
         return "\n".join(lines)

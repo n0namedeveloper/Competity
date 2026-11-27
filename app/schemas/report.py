@@ -20,6 +20,12 @@ class ReportOut(BaseModel):
     created_at: datetime
 
 
+class BulkDeleteRequest(BaseModel):
+    """Request body for deleting several reports at once."""
+
+    report_ids: list[int]
+
+
 class CompetitorAnalysis(BaseModel):
     """Structured analysis for a single competitor from DeepSeek."""
 

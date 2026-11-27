@@ -1,5 +1,7 @@
 """Collector service — orchestrates all data source collectors."""
 
+import asyncio
+
 import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,11 +17,16 @@ from app.models.competitor import Competitor
 
 logger = structlog.get_logger()
 
+# How many competitors are collected concurrently (each runs all its collectors in parallel)
+MAX_CONCURRENT_COMPETITORS = 3
+
 
 class CollectorService:
     """Orchestrates data collection from all sources for all active competitors.
 
     Manages collector lifecycle (setup/teardown) and persists collected data.
+    Network collection runs concurrently; persistence is sequential because an
+    AsyncSession must not be used from several tasks at once.
     Deduplicates by content_hash — if identical content was already collected,
     it is skipped.
     """
@@ -52,50 +59,66 @@ class CollectorService:
 
         logger.info(f"Starting collection for {len(competitors)} competitors")
 
-        # Setup all collectors
+        summary = {
+            "status": "completed",
+            "competitors": {},
+            "total_items": 0,
+            "total_errors": 0,
+            "setup_errors": {},
+        }
+
+        # Setup all collectors; those that fail to set up are skipped for this run
+        collectors: list[BaseCollector] = []
         for collector in self._collectors:
             try:
                 await collector.setup()
+                collectors.append(collector)
             except Exception as e:
                 logger.error(f"Failed to setup {collector.source_name}: {e}")
+                summary["setup_errors"][collector.source_name] = str(e)
+                summary["total_errors"] += 1
 
-        summary = {"status": "completed", "competitors": {}, "total_items": 0, "total_errors": 0}
+        try:
+            semaphore = asyncio.Semaphore(MAX_CONCURRENT_COMPETITORS)
 
-        # Collect for each competitor
-        for competitor in competitors:
+            async def collect_competitor(competitor: Competitor):
+                async with semaphore:
+                    outcomes = await asyncio.gather(
+                        *(self._run_collector(c, competitor) for c in collectors)
+                    )
+                return competitor, outcomes
+
+            gathered = await asyncio.gather(*(collect_competitor(c) for c in competitors))
+        finally:
+            # Teardown all collectors, even if collection crashed
+            for collector in collectors:
+                try:
+                    await collector.teardown()
+                except Exception as e:
+                    logger.error(f"Failed to teardown {collector.source_name}: {e}")
+
+        # Persist sequentially
+        for competitor, outcomes in gathered:
             comp_summary = {"items": 0, "errors": 0, "sources": {}}
 
-            for collector in self._collectors:
-                try:
-                    collector_result: CollectorResult = await collector.robust_collect(competitor)
-
-                    # Persist items (deduplicated)
-                    saved = await self._save_items(competitor, collector_result)
-                    comp_summary["sources"][collector.source_name] = {
-                        "collected": collector_result.success_count,
-                        "saved": saved,
-                        "errors": collector_result.error_count,
-                    }
-                    comp_summary["items"] += saved
-                    comp_summary["errors"] += collector_result.error_count
-
-                except Exception as e:
-                    logger.error(
-                        f"Collector {collector.source_name} failed for {competitor.name}: {e}"
-                    )
+            for collector, outcome in zip(collectors, outcomes):
+                if isinstance(outcome, Exception):
                     comp_summary["errors"] += 1
-                    comp_summary["sources"][collector.source_name] = {"error": str(e)}
+                    comp_summary["sources"][collector.source_name] = {"error": str(outcome)}
+                    continue
+
+                saved = await self._save_items(competitor, outcome)
+                comp_summary["sources"][collector.source_name] = {
+                    "collected": outcome.success_count,
+                    "saved": saved,
+                    "errors": outcome.error_count,
+                }
+                comp_summary["items"] += saved
+                comp_summary["errors"] += outcome.error_count
 
             summary["competitors"][competitor.name] = comp_summary
             summary["total_items"] += comp_summary["items"]
             summary["total_errors"] += comp_summary["errors"]
-
-        # Teardown all collectors
-        for collector in self._collectors:
-            try:
-                await collector.teardown()
-            except Exception as e:
-                logger.error(f"Failed to teardown {collector.source_name}: {e}")
 
         await self.session.commit()
 
@@ -106,30 +129,51 @@ class CollectorService:
         )
         return summary
 
+    @staticmethod
+    async def _run_collector(
+        collector: BaseCollector, competitor: Competitor
+    ) -> CollectorResult | Exception:
+        """Run one collector, returning the exception instead of raising it."""
+        try:
+            return await collector.robust_collect(competitor)
+        except Exception as e:
+            logger.error(f"Collector {collector.source_name} failed for {competitor.name}: {e}")
+            return e
+
     async def _save_items(self, competitor: Competitor, result: CollectorResult) -> int:
-        """Save collected items to DB, skipping duplicates by content_hash."""
+        """Save collected items to DB, skipping duplicates by content_hash.
+
+        Existing hashes are fetched with a single query instead of one per item.
+        """
+        if not result.items:
+            return 0
+
+        hashes = {item.content_hash for item in result.items}
+        existing = await self.session.execute(
+            select(CollectedData.source, CollectedData.content_hash).where(
+                CollectedData.competitor_id == competitor.id,
+                CollectedData.content_hash.in_(hashes),
+            )
+        )
+        seen = {(source, content_hash) for source, content_hash in existing.all()}
+
         saved = 0
         for item in result.items:
-            # Check if this exact content already exists
-            existing = await self.session.execute(
-                select(CollectedData).where(
-                    CollectedData.competitor_id == competitor.id,
-                    CollectedData.source == item.source,
-                    CollectedData.content_hash == item.content_hash,
+            key = (item.source, item.content_hash)
+            if key in seen:
+                continue
+            seen.add(key)
+
+            self.session.add(
+                CollectedData(
+                    competitor_id=competitor.id,
+                    source=item.source,
+                    source_url=item.source_url,
+                    title=item.title,
+                    content=item.content,
+                    content_hash=item.content_hash,
                 )
             )
-            if existing.scalar_one_or_none():
-                continue
-
-            data = CollectedData(
-                competitor_id=competitor.id,
-                source=item.source,
-                source_url=item.source_url,
-                title=item.title,
-                content=item.content,
-                content_hash=item.content_hash,
-            )
-            self.session.add(data)
             saved += 1
 
         return saved

@@ -1,6 +1,6 @@
 """APScheduler setup — cron jobs for data collection and report generation."""
 
-from datetime import datetime, timezone
+from datetime import timezone
 
 import structlog
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -9,47 +9,23 @@ from app.config import settings
 
 logger = structlog.get_logger()
 
-scheduler = AsyncIOScheduler()
+scheduler = AsyncIOScheduler(timezone=timezone.utc)
 
 
 async def scheduled_collect():
     """Scheduled job: collect data from all sources for all competitors."""
-    from app.database import AsyncSessionLocal
-    from app.services.collector_service import CollectorService
+    from app.services import jobs
 
     logger.info("Scheduled collection started")
-    async with AsyncSessionLocal() as session:
-        try:
-            service = CollectorService(session)
-            summary = await service.collect_all()
-            logger.info("Scheduled collection completed", summary=summary)
-        except Exception as e:
-            logger.error(f"Scheduled collection failed: {e}")
+    await jobs.run(jobs.COLLECT)
 
 
 async def scheduled_report():
     """Scheduled job: generate weekly report and send via Telegram."""
-    from app.bot.telegram import telegram_bot
-    from app.database import AsyncSessionLocal
-    from app.services.report_generator import ReportGenerator
+    from app.services import jobs
 
     logger.info("Scheduled report generation started")
-    async with AsyncSessionLocal() as session:
-        try:
-            generator = ReportGenerator(session)
-            report = await generator.generate_weekly_report()
-
-            if report.content_markdown:
-                sent = await telegram_bot.send_report(report.content_markdown)
-                if sent:
-                    report.status = "sent"
-                    report.sent_at = datetime.now(timezone.utc)
-                    await session.commit()
-                    logger.info(f"Scheduled report #{report.id} sent successfully")
-                else:
-                    logger.warning(f"Scheduled report #{report.id} generated but delivery failed")
-        except Exception as e:
-            logger.error(f"Scheduled report generation failed: {e}")
+    await jobs.run(jobs.REPORT)
 
 
 def setup_scheduler():
@@ -85,7 +61,9 @@ def setup_scheduler():
     scheduler.start()
     logger.info(
         "Scheduler started",
-        collect_schedule=f"Daily at {settings.collect_cron_hour:02d}:{settings.collect_cron_minute:02d} UTC",
+        collect_schedule=(
+            f"Daily at {settings.collect_cron_hour:02d}:{settings.collect_cron_minute:02d} UTC"
+        ),
         report_schedule=(
             f"Every {settings.report_cron_day_of_week} at "
             f"{settings.report_cron_hour:02d}:{settings.report_cron_minute:02d} UTC"

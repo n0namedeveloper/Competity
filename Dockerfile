@@ -25,19 +25,21 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xdg-utils \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
+# Install production Python dependencies only
 COPY pyproject.toml .
-RUN pip install --no-cache-dir -e ".[dev]"
+RUN pip install --no-cache-dir .
 
 # Install Playwright browsers (Chromium only)
-RUN playwright install chromium
-RUN playwright install-deps chromium
+RUN playwright install chromium \
+    && playwright install-deps chromium
 
 # Copy application code
-COPY . .
+COPY app ./app
+COPY alembic ./alembic
+COPY alembic.ini .
 
 # Expose port
 EXPOSE 8000
 
-# Run with uvicorn
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# Production command (docker-compose overrides with --reload for local dev)
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -52,7 +52,10 @@ class HackerNewsCollector(BaseCollector):
                         CollectedItem(
                             source=self.source_name,
                             source_url=f"https://hn.algolia.com/?q={keyword}",
-                            title=f"{competitor.name} — HN mentions for '{keyword}' ({len(items)} items)",
+                            title=(
+                                f"{competitor.name} — HN mentions for '{keyword}' "
+                                f"({len(items)} items)"
+                            ),
                             content=json.dumps(items, indent=2),
                         )
                     )

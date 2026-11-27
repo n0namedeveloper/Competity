@@ -55,6 +55,7 @@ class GitHubCollector(BaseCollector):
 
         org = competitor.github_org
         since = datetime.now(timezone.utc) - timedelta(days=7)
+        repos: list[dict] = []
 
         # ── Fetch public repos ──
         try:
@@ -90,7 +91,10 @@ class GitHubCollector(BaseCollector):
                         CollectedItem(
                             source=self.source_name,
                             source_url=f"https://github.com/{org}",
-                            title=f"{competitor.name} — GitHub repos ({len(recent_repos)} recently updated)",
+                            title=(
+                                f"{competitor.name} — GitHub repos "
+                                f"({len(recent_repos)} recently updated)"
+                            ),
                             content=content,
                         )
                     )
@@ -106,7 +110,7 @@ class GitHubCollector(BaseCollector):
 
         # ── Fetch recent releases ──
         try:
-            releases = await self._fetch_releases(org, repos[:10] if repos else [])
+            releases = await self._fetch_releases(org, repos[:10])
             recent_releases = [
                 r for r in releases
                 if datetime.fromisoformat(r["published_at"].replace("Z", "+00:00")) > since
